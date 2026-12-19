@@ -8,11 +8,11 @@ Mit den macOS Command Line Tools und einem aktuellen macOS-SDK im Repo `zsh buil
 
 ## Installieren
 
-Fabriklicht beenden, die App aus `build/` nach Programme kopieren und die ZIP aus `build/` in `~/Library/Application Support/factorio/mods/` installieren. Im Mehrspieler benötigen alle dieselbe Mod. Factorio neu starten. Die Eingabeüberwachung ermöglicht den USB-Zugriff. Bildschirmaufnahme ist nur zur Erkennung des Ladebalkens nötig.
+Fabriklicht beenden, die App aus `build/` nach Programme kopieren und die ZIP aus `build/` in `~/Library/Application Support/factorio/mods/` installieren. In Steam unter Factorio → Eigenschaften → Allgemein bei Startoptionen `--enable-lua-udp 0` eintragen. Factorio 2.1.10 oder neuer benötigt diese Option für die lokale UDP-Schnittstelle. Factorio danach neu starten. Im Mehrspieler benötigen alle dieselbe Mod. Die Eingabeüberwachung ermöglicht den USB-Zugriff. Bildschirmaufnahme ist nur zur Erkennung des Ladebalkens nötig.
 
 ## Datenfluss
 
-`mod/control.lua` schreibt alle zwölf Ticks Gesundheit, Schild, Tick und Alarmstatus in `script-output/fabriklicht-state.txt`. Ein negativer Wert bedeutet fehlende Gesundheit oder fehlenden Schild. Forschungsabschlüsse werden in `fabriklicht.txt` angehängt. `app/Licht.m` liest beide Dateien lokal. Die F-Reihe zeigt zuerst Schild, dann Gesundheit. M blinkt bei aktiven Angriffen, Zerstörungen und neuen Feindbasen rot. T blinkt bei Forschungsabschluss acht Sekunden grün.
+`mod/control.lua` sendet alle zwölf Ticks Gesundheit, Schild, Tick und Alarmstatus per UDP an `127.0.0.1:43821`. Forschungsabschlüsse werden ebenfalls direkt an die App gesendet. Die Mod schreibt keine Telemetrie-Dateien. Factorio muss mit `--enable-lua-udp 0` gestartet werden. Die App liest weiterhin `factorio-current.log` ausschließlich zur Schätzung des Ladefortschritts. Die F-Reihe zeigt zuerst Schild, dann Gesundheit. M blinkt bei aktiven Angriffen, Zerstörungen und neuen Feindbasen rot. T blinkt bei Forschungsabschluss acht Sekunden grün.
 
 ## Lizenz
 

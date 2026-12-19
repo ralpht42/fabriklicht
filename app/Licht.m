@@ -1,6 +1,12 @@
 #import <Cocoa/Cocoa.h>
 #import <IOKit/hid/IOHIDManager.h>
 #include <unistd.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <errno.h>
+#define FABRIKLICHT_UDP_PORT 43821
 static IOHIDDeviceRef dev;
 static int connectUSB(void){
  io_iterator_t it;
@@ -58,11 +64,53 @@ static NSStatusItem *item;
 static NSMenuItem *status;
 static double demo,flashT,red,last, retry,health=-1,shield=-1;
 static BOOL paused,active,loading;
-static unsigned long long offset;
+static int gameAlert;
+static double stateReceivedAt;
+static int udpFD=-1;
+static dispatch_source_t udpSource;
+static BOOL udpListening;
+static NSString *lastResearchKey;
 static NSString *path(NSString *s){return [root stringByAppendingPathComponent:s];}
 static NSString *readText(NSString *s){return [NSString stringWithContentsOfFile:path(s) encoding:NSUTF8StringEncoding error:nil]?:@"";}
-static NSString *events=@"script-output/fabriklicht.txt";
-static unsigned long long length(void){return [[[NSFileManager defaultManager] attributesOfItemAtPath:path(events) error:nil] fileSize];}
+static void handleUDP(NSString *message){
+ const char *line=message.UTF8String;
+ if(!line)return;
+ int player=0,alarm=0;long long tick=0;double h=-1,s=-1;
+ if(sscanf(line,"FBL1|S|%d|%lld|%lf|%lf|%d",&player,&tick,&h,&s,&alarm)==6){
+  double now=NSDate.timeIntervalSinceReferenceDate;
+  if((h>=0&&health>=0&&h<health)||(s>=0&&shield>=0&&s<shield))red=now+.25;
+  health=h;shield=s;gameAlert=alarm;stateReceivedAt=now;return;
+ }
+ char name[192]={0};
+ if(sscanf(line,"FBL1|R|%d|%lld|%191[^|]",&player,&tick,name)==3){
+  NSString *key=[NSString stringWithFormat:@"%d|%lld|%s",player,tick,name];
+  if(![key isEqualToString:lastResearchKey]){
+   lastResearchKey=key;flashT=NSDate.timeIntervalSinceReferenceDate+8;
+  }
+ }
+}
+static BOOL startUDP(void){
+ int fd=socket(AF_INET,SOCK_DGRAM,IPPROTO_UDP);
+ if(fd<0)return NO;
+ int flags=fcntl(fd,F_GETFL,0);
+ if(flags>=0)fcntl(fd,F_SETFL,flags|O_NONBLOCK);
+ struct sockaddr_in address={0};
+ address.sin_len=sizeof(address);address.sin_family=AF_INET;
+ address.sin_port=htons(FABRIKLICHT_UDP_PORT);
+ address.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
+ if(bind(fd,(struct sockaddr*)&address,sizeof(address))<0){close(fd);return NO;}
+ udpFD=fd;
+ udpSource=dispatch_source_create(DISPATCH_SOURCE_TYPE_READ,(uintptr_t)fd,0,dispatch_get_global_queue(QOS_CLASS_UTILITY,0));
+ dispatch_source_set_event_handler(udpSource,^{
+  char data[1024];ssize_t size=recvfrom(fd,data,sizeof(data)-1,0,NULL,NULL);
+  if(size<=0)return;data[size]=0;
+  NSString *message=[[NSString alloc]initWithBytes:data length:(NSUInteger)size encoding:NSUTF8StringEncoding];
+  if(message)dispatch_async(dispatch_get_main_queue(),^{handleUDP(message);});
+ });
+ dispatch_source_set_cancel_handler(udpSource,^{close(fd);});
+ dispatch_resume(udpSource);return YES;
+}
+static void stopUDP(void){if(udpSource){dispatch_source_cancel(udpSource);udpSource=nil;udpFD=-1;}}
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 static BOOL busy;
 static double measured=-1,seen;
@@ -106,13 +154,6 @@ static void tick(void){
  poll=now;loading=NO;
  BOOL test=demo>now;
  BOOL game=[NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier isEqual:@"com.factorio"];
- unsigned long long end=length();
- if(end<offset)offset=0;
- if(end>offset){
- NSFileHandle *f=[NSFileHandle fileHandleForReadingAtPath:path(events)];
- [f seekToFileOffset:MAX((long long)offset,(long long)end-512)];
- NSString *lines=[[NSString alloc]initWithData:[f readDataToEndOfFile] encoding:NSUTF8StringEncoding];
- [f closeFile];if([lines containsString:@"T"])flashT=now+8;offset=end;}
  if(paused||(!game&&!test)){
  if(active){releaseUSB();active=NO;last=0;}
  status.title=paused?@"Pausiert – USB freigegeben":@"Warte auf Factorio im Vordergrund";
@@ -121,13 +162,8 @@ static void tick(void){
  int alarm=0; double progress=-1,h=-1,s=-1;
  if(test){double elapsed=6-(demo-now);if(elapsed<2)progress=elapsed/2;else{h=.58;s=elapsed<4?.34:0;}}
  else{
- NSString *state=@"script-output/fabriklicht-state.txt";
- NSDate *date=[[[NSFileManager defaultManager] attributesOfItemAtPath:path(state) error:nil] fileModificationDate];
- if(date&&now-date.timeIntervalSinceReferenceDate<3){
- int fields=sscanf(readText(state).UTF8String,"%lf %lf %*s %d",&h,&s,&alarm);
- if(fields<2)return;
- if((h>=0&&h<health)||(s>=0&&s<shield))red=now+.25;
- }else{
+ if(stateReceivedAt>0&&now-stateReceivedAt<3){h=health;s=shield;alarm=gameAlert;}
+ else{
  static BOOL done; static NSDate *created; static double start,atlas,highest,displayed,previousTime;
  NSDictionary *attrs=[[NSFileManager defaultManager] attributesOfItemAtPath:path(@"factorio-current.log") error:nil];
  NSDate *stamp=attrs.fileCreationDate;
@@ -149,7 +185,7 @@ static void tick(void){
  progress=displayed;
  }
  }
- health=h;shield=s;}
+ }
  loading=progress>=0;
  int blink=((int64_t)(now*4))%2;
  int t=(test||flashT>now)&&blink,m=(test||alarm)&&blink;
@@ -161,7 +197,7 @@ static void tick(void){
  if(!frame(t,m,h,s,progress,red>now)){
  status.title=@"USB blockiert – Eingabeüberwachung prüfen";
  item.button.title=@"FL !";retry=now+4;last=0;return;}
- item.button.title=@"FL ●";status.title=test?@"USB-Test gesendet":progress>=0?(measured>=0?@"Ladebalken erkannt":@"Ladefortschritt geschätzt"):@"G513 – USB-Ausgabe erfolgreich";
+ item.button.title=@"FL ●";status.title=test?@"USB-Test gesendet":(!udpListening?@"UDP-Port 43821 nicht verfügbar":(!stateReceivedAt||now-stateReceivedAt>=3)?@"Keine Spieldaten – Startoption --enable-lua-udp 0 prüfen":progress>=0?(measured>=0?@"Ladebalken erkannt":@"Ladefortschritt geschätzt"):@"G513 – USB-Ausgabe erfolgreich");
 }
 @interface Controller:NSObject
 @end
@@ -170,13 +206,13 @@ static void tick(void){
 -(void)pause:(NSMenuItem*)sender{paused=!paused;sender.title=paused?@"Fortsetzen":@"Pausieren";tick();}
 -(void)allow:(id)sender{CGRequestListenEventAccess();[NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent"]];}
 -(void)screen:(id)sender{CGRequestScreenCaptureAccess();}
--(void)quit:(id)sender{releaseUSB();[NSApp terminate:nil];}
+-(void)quit:(id)sender{releaseUSB();stopUDP();[NSApp terminate:nil];}
 @end
 int main(int argc,char **argv){@autoreleasepool{
  root=[NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/factorio"];
- offset=length();
  if(argc>1&&!strcmp(argv[1],"--test")){for(int i=0;i<6;i++){if(!frame(i%2,0,-1,-1,-1,0))return 1;usleep(300000);}releaseUSB();return 0;}
  [NSApplication sharedApplication];
+ udpListening=startUDP();
  static Controller *ctl;ctl=[Controller new];
  item=[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
  NSMenu *menu=[NSMenu new];status=[menu addItemWithTitle:@"Fabriklicht" action:nil keyEquivalent:@""];

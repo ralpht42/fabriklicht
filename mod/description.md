@@ -14,6 +14,7 @@ Fabriklicht connects Factorio 2.1 to the RGB lighting of a Logitech G513 keyboar
 ## Requirements
 
 - Factorio 2.1
+- Factorio 2.1.10 or later, launched with `--enable-lua-udp 0`
 - A Logitech G513 connected to the Mac over USB
 - macOS and the Fabriklicht companion app
 
@@ -21,10 +22,13 @@ The companion app needs **Input Monitoring** permission to send lighting reports
 
 ## Installation
 
-1. Install and enable the Fabriklicht mod in Factorio.
-2. Install and open `Fabriklicht.app` on the Mac that runs Factorio.
-3. Grant Input Monitoring permission when macOS asks for it. Grant Screen Recording permission if you want the loading animation to follow the on-screen bar.
-4. Connect the G513 over USB and bring Factorio to the foreground.
+1. Add `--enable-lua-udp 0` to Factorio's launch options and restart the game.
+2. Install and enable the Fabriklicht mod in Factorio.
+3. Install and open `Fabriklicht.app` on the Mac that runs Factorio.
+4. Grant Input Monitoring permission when macOS asks for it. Grant Screen Recording permission if you want the loading animation to follow the on-screen bar.
+5. Connect the G513 over USB and bring Factorio to the foreground.
+
+The mod sends small telemetry datagrams to `127.0.0.1:43821`. It does not create telemetry files. Factorio's `--enable-lua-udp` option is disabled by default; without it, the app cannot receive game state. In Steam, open Factorio → Properties → General and enter `--enable-lua-udp 0` in Launch Options. Restart Factorio after changing this option.
 
 In multiplayer, Factorio requires the same gameplay mod on every participating player. The companion app only needs to run on the Mac whose keyboard should display the effects.
 

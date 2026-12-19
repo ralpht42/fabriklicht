@@ -69,7 +69,7 @@ static double stateReceivedAt;
 static int udpFD=-1;
 static dispatch_source_t udpSource;
 static BOOL udpListening;
-static NSString *lastResearchKey;
+static NSMutableSet<NSString*> *researchKeys;
 static NSString *path(NSString *s){return [root stringByAppendingPathComponent:s];}
 static NSString *readText(NSString *s){return [NSString stringWithContentsOfFile:path(s) encoding:NSUTF8StringEncoding error:nil]?:@"";}
 static void handleUDP(NSString *message){
@@ -84,8 +84,9 @@ static void handleUDP(NSString *message){
  char name[192]={0};
  if(sscanf(line,"FBL1|R|%d|%lld|%191[^|]",&player,&tick,name)==3){
   NSString *key=[NSString stringWithFormat:@"%d|%lld|%s",player,tick,name];
-  if(![key isEqualToString:lastResearchKey]){
-   lastResearchKey=key;flashT=NSDate.timeIntervalSinceReferenceDate+8;
+  if(!researchKeys)researchKeys=[NSMutableSet new];
+  if(![researchKeys containsObject:key]){
+   [researchKeys addObject:key];flashT=NSDate.timeIntervalSinceReferenceDate+8;
   }
  }
 }
@@ -101,11 +102,14 @@ static BOOL startUDP(void){
  if(bind(fd,(struct sockaddr*)&address,sizeof(address))<0){close(fd);return NO;}
  udpFD=fd;
  udpSource=dispatch_source_create(DISPATCH_SOURCE_TYPE_READ,(uintptr_t)fd,0,dispatch_get_global_queue(QOS_CLASS_UTILITY,0));
+ if(!udpSource){close(fd);udpFD=-1;return NO;}
  dispatch_source_set_event_handler(udpSource,^{
-  char data[1024];ssize_t size=recvfrom(fd,data,sizeof(data)-1,0,NULL,NULL);
-  if(size<=0)return;data[size]=0;
-  NSString *message=[[NSString alloc]initWithBytes:data length:(NSUInteger)size encoding:NSUTF8StringEncoding];
-  if(message)dispatch_async(dispatch_get_main_queue(),^{handleUDP(message);});
+  char data[1024];ssize_t size;
+  while((size=recvfrom(fd,data,sizeof(data)-1,0,NULL,NULL))>0){
+   data[size]=0;
+   NSString *message=[[NSString alloc]initWithBytes:data length:(NSUInteger)size encoding:NSUTF8StringEncoding];
+   if(message)dispatch_async(dispatch_get_main_queue(),^{handleUDP(message);});
+  }
  });
  dispatch_source_set_cancel_handler(udpSource,^{close(fd);});
  dispatch_resume(udpSource);return YES;

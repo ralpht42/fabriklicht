@@ -1,1 +1,1 @@
-{"name":"fabriklicht","version":"1.0.3","title":"Fabriklicht","author":"Fabriklicht","factorio_version":"2.1","dependencies":["base >= 2.1.0"]}
+{"name":"fabriklicht","version":"1.1.0","title":"Fabriklicht","author":"Fabriklicht","factorio_version":"2.1","dependencies":["base >= 2.1.10"],"description":"Sends Factorio health, shields, research, and alert events over localhost UDP to the Fabriklicht macOS app for Logitech G513."}
